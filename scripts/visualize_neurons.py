@@ -291,6 +291,7 @@ def create_volume_mp4(
     verbose=False,
     cell_type="neuron",
     cell_type_other=None,
+    type_level="basic",
     primary_color=None,
     other_color=None,
     post_str="",
@@ -312,6 +313,9 @@ def create_volume_mp4(
         resolution (tuple): Window size for rendering
         verbose (bool): Print progress information
         cell_type (str): Cell type to highlight (default: "neuron").
+        type_level (str): Which mapping to match cell_type against.
+            "basic"  -> cell_type_mapping.yml   ("neuron", "astrocyte", ...)
+            "neuron" -> neuron_type_mapping.yml ("5P-ET", "23P", "BC", ...)
         primary_color (tuple): Color for primary cells (R, G, B)
         other_color (tuple): Color for other cells (R, G, B)
         post_str (str): Additional string to append to the output file name
@@ -323,10 +327,22 @@ def create_volume_mp4(
     result_folder = Path(result_folder)
     meshes_dir = result_folder / 'meshes'
 
-    # Load cell type mapping
-    cell_type_mapping_path = meshes_dir / 'cell_type_mapping.yml'
+    # Load cell type mapping: both files are {mesh_label: type}, so only the
+    # values differ ("neuron" vs "5P-ET") and the selection below is unchanged
+    mapping_files = {"basic": 'cell_type_mapping.yml', "neuron": 'neuron_type_mapping.yml'}
+    if type_level not in mapping_files:
+        raise ValueError(f"Unknown type_level: {type_level}. Use one of {list(mapping_files)}")
+    if cell_type == "other" and type_level != "basic":
+        raise ValueError(
+            "cell_type='other' is defined against the coarse types, so it needs "
+            "type_level='basic'; with type_level='neuron' every specific neuron "
+            "type would count as 'other'."
+        )
+    cell_type_mapping_path = meshes_dir / mapping_files[type_level]
     if not cell_type_mapping_path.exists():
-        raise FileNotFoundError(f"cell_type_mapping.yml not found at {cell_type_mapping_path}")
+        raise FileNotFoundError(
+            f"{mapping_files[type_level]} not found at {cell_type_mapping_path}"
+        )
 
     with open(cell_type_mapping_path, 'r') as f:
         cell_type_mapping = yaml.safe_load(f)
