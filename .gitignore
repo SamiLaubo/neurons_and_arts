@@ -1,4 +1,5 @@
 emimesh/
+.devcontainer/
 
 # Local projects
 config_files/**
@@ -225,3 +226,18 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Claude
+# .devcontainer/ is deliberately NOT ignored: a branch must carry it to be
+# openable in a container (see .devcontainer/container.md).
+MEMORY.md
+CLAUDE.md
+.claude
+# backups link-memory.sh leaves behind when it replaces a real file/dir with a
+# symlink into the private memory repo; the content is versioned there
+*.pre-shared.*
+# `/docs` rather than `docs/*`: link-memory.sh turns docs into a symlink into
+# research-memory, and `docs/*` does not match a path named exactly `docs`, so
+# the symlink itself would show up untracked and be committable. Plans stay
+# versioned — in research-memory, per branch. See container.md "Where plans live".
+/docs

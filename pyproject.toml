@@ -1,0 +1,19 @@
+# pytest configuration only.
+#
+# This is deliberately NOT a dependency declaration: scipy, h5py, tqdm, PyYAML,
+# Pillow and plyfile are imported by scripts/ but declared nowhere, and
+# .devcontainer/postCreate.sh is currently their single source of truth.
+# Turning this into a real project definition is a separate cleanup.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# container: builds a real image and touches real host state — opt in with
+#            `pytest -m container`
+# network:   reaches gs://iarpa_microns or CAVE
+# slow:      needs a working off-screen renderer
+addopts = ["-m", "not container and not network"]
+markers = [
+    "container: builds/starts a real dev container (touches real host state)",
+    "network: requires outbound network access",
+    "slow: slower than a unit test (rendering, meshing)",
+]

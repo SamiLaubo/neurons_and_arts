@@ -51,7 +51,26 @@ cd neurons_and_arts
 git clone https://github.com/SamiLaubo/emimesh.git
 ```
 
-### Setup conda env
+### Option A: dev container (recommended)
+
+A VS Code dev container builds the whole environment — conda, Snakemake,
+headless PyVista rendering and ffmpeg — with no conda installation on the host.
+Each git worktree gets its own container and its own environment.
+
+```bash
+# once, in ~/.bash_aliases
+. /path/to/neurons_and_arts/.devcontainer/na-shell.sh
+
+na-new <branch>     # new worktree + container
+na-open <worktree>  # existing one
+```
+
+See [`.devcontainer/container.md`](.devcontainer/container.md) for the full
+workflow, including deletion (the order matters), where plans are stored, and
+what to do if off-screen rendering fails.
+
+### Option B: conda on the host
+
 ```bash
 conda create -c conda-forge -c bioconda -n snakemake snakemake snakemake-storage-plugin-http snakemake-executor-plugin-cluster-generic -y
 ```
@@ -60,6 +79,17 @@ Install some extra packages for visualization
 conda activate snakemake
 conda install imageio ipywidgets ipykernel tqdm pip
 pip install "pyvista[jupyter]" plyfile
+```
+
+Note that `scripts/` also imports `scipy`, `h5py`, `tqdm`, `PyYAML` and
+`Pillow`, which no dependency file currently declares. The dev container
+installs them in `.devcontainer/postCreate.sh`; on the host, add them by hand.
+
+### Tests
+
+```bash
+pytest                 # unit tests + the container-tooling tests
+pytest -m container    # opt-in: builds the image and starts a real container
 ```
 
 ## Usage
