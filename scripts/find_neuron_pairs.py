@@ -77,16 +77,27 @@ def shortlist_soma_pairs(soma_nm, radius_nm, max_pairs):
     return [(int(pairs[i, 0]), int(pairs[i, 1])) for i in order]
 
 
-def rank_pairs(candidates, max_distance_nm, pairs=None, proofread_ids=None):
+def rank_pairs(candidates, max_distance_nm, pairs=None, proofread_ids=None,
+               resolve_below_nm=None):
     """Rank candidate pairs by how close their skeletons come.
 
     candidates: {cell_id: {"vertices": (N,3) nm, "soma": (3,) nm}}
     pairs: the (id_a, id_b) to evaluate, from shortlist_soma_pairs. None means
         every combination, which is only sane for a handful of candidates.
     proofread_ids: the subset with a fully extended axon, for the report.
+    resolve_below_nm:
+        None -> nearest first, by min_distance alone (the original ordering)
+        d    -> pairs closer than d are treated as equally touching, because
+                the mesh cannot represent a gap that small, and are ordered by
+                union_volume_nm3 instead: same contact, cheaper box. Pairs at
+                or beyond d keep the distance ordering and sort after them.
+                d is the gap the dilate/erode pair actually makes, about
+                2 * dx, NOT dx.
 
-    Returns the pairs within max_distance_nm, nearest first, each
-    {cell_ids, min_distance, soma_distance, union_extent_nm, proofread}.
+    All distances and extents are nm.
+
+    Returns the pairs within max_distance_nm, each {cell_ids, min_distance,
+    soma_distance, union_extent_nm, union_volume_nm3, proofread}.
     """
     if pairs is None:
         pairs = itertools.combinations(sorted(candidates), 2)
@@ -107,19 +118,35 @@ def rank_pairs(candidates, max_distance_nm, pairs=None, proofread_ids=None):
             continue
 
         both = np.vstack([a["vertices"], b["vertices"]])
+        # what the pair's bounding box would have to span, before the size cap
+        # and the segmentation bounds clip it
+        extent = both.max(axis=0) - both.min(axis=0)
         ranked.append(
             {
                 "cell_ids": (id_a, id_b),
                 "min_distance": d,
                 "soma_distance": float(np.linalg.norm(a["soma"] - b["soma"])),
-                # what the pair's bounding box would have to span, before the
-                # size cap and the segmentation bounds clip it
-                "union_extent_nm": (both.max(axis=0) - both.min(axis=0)),
+                "union_extent_nm": extent,
+                # the download and every dense morphology op scale with this,
+                # so it is the cost of meshing the pair
+                "union_volume_nm3": float(np.prod(extent)),
                 "proofread": (id_a in proofread_ids, id_b in proofread_ids),
             }
         )
 
-    return sorted(ranked, key=lambda r: r["min_distance"])
+    if resolve_below_nm is None:
+        return sorted(ranked, key=lambda r: r["min_distance"])
+    # False sorts before True, so everything inside the resolvable gap comes
+    # first, ordered by box volume; the rest keeps the distance ordering.
+    return sorted(
+        ranked,
+        key=lambda r: (
+            r["min_distance"] >= resolve_below_nm,
+            r["union_volume_nm3"]
+            if r["min_distance"] < resolve_below_nm
+            else r["min_distance"],
+        ),
+    )
 
 
 def write_pair_configs(ranked, output_dir, template_path, prefix="pair"):
@@ -210,6 +237,13 @@ def main():
                              "~1.7e8 pairs for 23P.")
     parser.add_argument("--max_distance_nm", type=float, default=2_000,
                         help="report pairs whose skeletons come within this")
+    parser.add_argument("--resolve_below_nm", type=float, default=None,
+                        help="treat pairs closer than this as equally touching and rank "
+                             "them by bounding-box volume instead, cheapest first. Set it "
+                             "to the gap the dilate/erode pair actually makes, about "
+                             "2 * dx (~400 nm at dx 200) - NOT dx: the measured top 23P "
+                             "contacts are 217-293 nm, so 200 would catch none of them "
+                             "while 500 catches all. Default: rank by distance alone.")
     parser.add_argument("--top", type=int, default=10)
     parser.add_argument("--write_configs", action="store_true",
                         help="write a runnable config per top pair, ids filled in")
@@ -267,22 +301,29 @@ def main():
     id_pairs = [(int(root_ids[i]), int(root_ids[j])) for i, j in index_pairs]
     proofread = proofread_root_ids()
     ranked = rank_pairs(candidates, args.max_distance_nm, pairs=id_pairs,
-                        proofread_ids=proofread)
+                        proofread_ids=proofread, resolve_below_nm=args.resolve_below_nm)
 
     print(f"\n{len(ranked)} of {len(id_pairs)} pairs are within "
-          f"{args.max_distance_nm * 1e-3:.2f} um, centerline to centerline\n")
+          f"{args.max_distance_nm * 1e-3:.2f} um, centerline to centerline")
+    if args.resolve_below_nm is not None:
+        below = sum(1 for r in ranked if r["min_distance"] < args.resolve_below_nm)
+        print(f"{below} of them are within {args.resolve_below_nm * 1e-3:.2f} um and so "
+              f"rank by box volume, cheapest first")
+    print()
 
     def mark(flag):
         return "?" if proofread is None else ("yes" if flag else "no")
 
     print(f"{'cell_id A':>20} {'cell_id B':>20} {'min um':>8} {'soma um':>9} "
-          f"{'proofread':>11}  union extent um")
+          f"{'proofread':>11} {'union um^3':>11}  union extent um")
     for r in ranked[: args.top]:
         a, b = r["cell_ids"]
         extent = ", ".join(f"{e * 1e-3:.0f}" for e in r["union_extent_nm"])
         pf = f"{mark(r['proofread'][0])}/{mark(r['proofread'][1])}"
+        # nm^3 -> um^3 is 1e-9, and the numbers span orders of magnitude
         print(f"{a:>20} {b:>20} {r['min_distance'] * 1e-3:>8.3f} "
-              f"{r['soma_distance'] * 1e-3:>9.2f} {pf:>11}  {extent}")
+              f"{r['soma_distance'] * 1e-3:>9.2f} {pf:>11} "
+              f"{r['union_volume_nm3'] * 1e-9:>11.3g}  {extent}")
 
     if not ranked:
         return

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
@@ -87,6 +88,69 @@ def test_rank_pairs_marks_proofreading():
     assert ranked[0]["proofread"] == (True, False)
 
 
+# Two pairs that the mesh cannot tell apart on contact distance: both come
+# closer than one dilate/erode gap (2 * dx = 400 nm at the template's dx).
+# The sprawling one is nearer, so only a volume tie-break puts the compact one
+# first. Volumes are 4.0e6 and 7.6e7 nm^3, a factor 19 - the spread measured
+# between the real 23P rank1 and rank2 pairs.
+COMPACT_PAIR = (1, 2)   # min distance 200 nm, union 400 x 100 x 100
+SPRAWLING_PAIR = (3, 4)  # min distance 100 nm, union 1900 x 200 x 200
+DISTANT_PAIR = (5, 6)   # min distance 900 nm, compact but out of contact
+
+_CANDIDATES = {
+    1: {"soma": np.array([0.0, 0, 0]),
+        "vertices": np.array([[0.0, 0, 0], [0, 100, 100], [100, 0, 0]])},
+    2: {"soma": np.array([300.0, 0, 0]),
+        "vertices": np.array([[300.0, 0, 0], [400, 100, 100]])},
+    3: {"soma": np.array([0.0, 0, 0]),
+        "vertices": np.array([[0.0, 0, 0], [0, 200, 200], [1000, 0, 0]])},
+    4: {"soma": np.array([1100.0, 0, 0]),
+        "vertices": np.array([[1100.0, 0, 0], [1900, 200, 200]])},
+    5: {"soma": np.array([0.0, 0, 0]),
+        "vertices": np.array([[0.0, 0, 0], [0, 50, 50], [100, 0, 0]])},
+    6: {"soma": np.array([1000.0, 0, 0]),
+        "vertices": np.array([[1000.0, 0, 0], [1050, 50, 50]])},
+}
+
+
+def test_volume_breaks_ties_below_resolution():
+    """Both pairs are inside the resolvable gap, so contact distance is noise:
+    the 19x smaller bounding box is the one worth meshing."""
+    ranked = rank_pairs(_CANDIDATES, max_distance_nm=2000,
+                        pairs=[COMPACT_PAIR, SPRAWLING_PAIR], resolve_below_nm=500)
+    assert [r["cell_ids"] for r in ranked] == [COMPACT_PAIR, SPRAWLING_PAIR]
+
+
+def test_distance_still_wins_above_resolution():
+    """A compact pair 900 nm apart is out of contact and must not outrank a
+    sprawling pair that genuinely touches."""
+    ranked = rank_pairs(_CANDIDATES, max_distance_nm=2000,
+                        pairs=[SPRAWLING_PAIR, DISTANT_PAIR], resolve_below_nm=500)
+    assert ranked[0]["cell_ids"] == SPRAWLING_PAIR
+    assert ranked[0]["min_distance"] == pytest.approx(100.0)
+
+
+def test_resolve_below_none_reproduces_current_order():
+    """The default must not change today's ranking."""
+    # NOT `==` on the row dicts: union_extent_nm is a numpy array, so dict
+    # equality raises "truth value of an array is ambiguous".
+    def order(**kw):
+        ranked = rank_pairs(_CANDIDATES, max_distance_nm=2000,
+                            pairs=[COMPACT_PAIR, SPRAWLING_PAIR], **kw)
+        return [r["cell_ids"] for r in ranked]
+
+    assert order() == [SPRAWLING_PAIR, COMPACT_PAIR]  # nearest first, as before
+    assert order(resolve_below_nm=None) == order()
+
+
+def test_union_volume_is_the_extent_product():
+    ranked = rank_pairs(_CANDIDATES, max_distance_nm=2000, pairs=[COMPACT_PAIR])
+    assert ranked[0]["union_volume_nm3"] == pytest.approx(
+        float(np.prod(ranked[0]["union_extent_nm"]))
+    )
+    assert ranked[0]["union_volume_nm3"] == pytest.approx(4.0e6)
+
+
 def test_write_pair_configs_fills_in_the_ids(tmp_path):
     """The point of --write-configs: a runnable config with the ids already in
     it, so no root id is ever typed by hand."""
@@ -102,7 +166,7 @@ def test_write_pair_configs_fills_in_the_ids(tmp_path):
     ranked = [
         {"cell_ids": (864691135725475243, 864691135976964931), "min_distance": 310.0,
          "soma_distance": 4858.0, "union_extent_nm": np.array([1.0, 2, 3]),
-         "proofread": (True, True)},
+         "union_volume_nm3": 6.0, "proofread": (True, True)},
     ]
 
     written = write_pair_configs(ranked, tmp_path / "out", template, prefix="23P")
